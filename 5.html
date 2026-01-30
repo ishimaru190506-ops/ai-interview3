@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <title>AI面接特訓 for iPhone 改良版</title>
+    <style>
+        :root { --main-red: #b00; --bg-dark: #121212; }
+        * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+        body { margin: 0; background: var(--bg-dark); color: white; font-family: -apple-system, sans-serif; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+        
+        #header { background: rgba(0,0,0,0.9); padding: env(safe-area-inset-top) 15px 10px; display: flex; justify-content: space-between; border-bottom: 2px solid var(--main-red); z-index: 100; }
+        #stage { flex: 1; position: relative; background: url('https://images.unsplash.com/photo-1497366216548-37526070297c?auto=format&fit=crop&w=800&q=80') center/cover; display: flex; align-items: flex-end; justify-content: center; }
+        #interviewer-img { width: 90%; max-width: 400px; filter: drop-shadow(0 0 20px black); pointer-events: none; }
+
+        #ui-panel { background: #1a1a1a; padding: 15px 15px calc(env(safe-area-inset-bottom) + 15px); border-top: 3px solid var(--main-red); display: flex; flex-direction: column; gap: 10px; z-index: 100; }
+        #question-box { font-size: 1rem; font-weight: bold; border-left: 4px solid var(--main-red); padding-left: 10px; min-height: 3em; }
+        #transcript-box { background: #222; border-radius: 8px; padding: 12px; font-size: 0.9rem; color: #aaa; min-height: 80px; max-height: 120px; border: 1px dashed #444; overflow-y: auto; }
+        
+        .controls { display: flex; gap: 20px; justify-content: center; align-items: center; }
+        .mic-btn { width: 70px; height: 70px; border-radius: 50%; border: none; background: var(--main-red); color: white; font-size: 1.8rem; box-shadow: 0 4px 15px rgba(0,0,0,0.5); z-index: 110; }
+        .mic-btn.recording { background: #ff0000; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { transform: scale(1); } 50% { transform: scale(1.1); } 100% { transform: scale(1); } }
+        
+        #next-btn { background: #fff; color: #000; border: none; padding: 15px 30px; border-radius: 30px; font-weight: bold; font-size: 1rem; display: none; z-index: 120; }
+
+        #start-screen { position: absolute; inset: 0; background: rgba(0,0,0,0.98); z-index: 300; display: flex; flex-direction: column; justify-content: center; align-items: center; text-align: center; padding: 20px; }
+        #result-screen { position: absolute; inset: 0; background: #000; z-index: 400; padding: 30px; display: none; overflow-y: auto; }
+        .score-circle { width: 100px; height: 100px; border: 4px solid var(--main-red); border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 2rem; font-weight: bold; margin: 0 auto 20px; }
+        .advice-card { background: #222; padding: 12px; border-radius: 8px; margin-bottom: 10px; border-left: 4px solid var(--main-red); text-align: left; font-size: 0.85rem; }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <div>TIME: <span id="timer" style="color:red; font-weight:bold;">05:00</span></div>
+    <div>進捗: <span id="prog">0</span>/5</div>
+</div>
+
+<div id="stage">
+    <img id="interviewer-img" src="https://images.pexels.com/photos/3785077/pexels-photo-3785077.jpeg?auto=compress&cs=tinysrgb&w=800" alt="面接官">
+</div>
+
+<div id="ui-panel">
+    <div id="question-box">「会場に入る」を押してください</div>
+    <div id="transcript-box">回答がここに表示されます</div>
+    <div class="controls">
+        <button id="mic-btn" class="mic-btn">🎤</button>
+        <button id="next-btn">次へ 〉</button>
+    </div>
+</div>
+
+<div id="start-screen">
+    <h1 style="color:red;">AI面接特訓</h1>
+    <p>実際の声で回答してください</p>
+    <button id="real-start-btn" style="background:red; color:white; border:none; padding:20px 40px; font-size:1.2rem; border-radius:40px; font-weight:bold;">試験開始</button>
+</div>
+
+<div id="result-screen">
+    <h2 style="text-align:center;">診断結果</h2>
+    <div class="score-circle" id="total-score">0</div>
+    <div id="advice-list"></div>
+    <button onclick="location.reload()" style="width:100%; padding:15px; background:white; border-radius:10px;">再挑戦</button>
+</div>
+
+<script>
+    const questions = ["なぜ福祉ロボットに興味を？", "ホスピタリティとは具体的に？", "プライバシーとの両立は？", "なぜ愛媛大学なのですか？", "将来のエンジニア像は？"];
+    let currentIdx = 0, selectedQs = [], timeLeft = 300, results = [], isRecording = false, recognition;
+
+    // 初期化
+    document.getElementById('real-start-btn').addEventListener('click', initGame);
+    document.getElementById('next-btn').addEventListener('click', handleNext);
+
+    function initGame() {
+        window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+        setupRecognition();
+        document.getElementById('start-screen').style.display = 'none';
+        selectedQs = questions.sort(() => 0.5 - Math.random()).slice(0, 5);
+        setInterval(updateTimer, 1000);
+        askQuestion();
+    }
+
+    function setupRecognition() {
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SpeechRecognition) return alert("非対応ブラウザです");
+        recognition = new SpeechRecognition();
+        recognition.lang = 'ja-JP';
+        recognition.interimResults = true;
+        recognition.continuous = true;
+
+        recognition.onresult = (event) => {
+            let text = "";
+            for (let i = 0; i < event.results.length; i++) text += event.results[i][0].transcript;
+            document.getElementById('transcript-box').textContent = text;
+            document.getElementById('transcript-box').style.color = "white";
+            // 文字が入ったら「次へ」を出す
+            if(text.length > 1) document.getElementById('next-btn').style.display = 'block';
+        };
+
+        document.getElementById('mic-btn').addEventListener('click', () => {
+            if (!isRecording) {
+                recognition.start();
+                isRecording = true;
+                document.getElementById('mic-btn').classList.add('recording');
+            } else {
+                recognition.stop();
+                isRecording = false;
+                document.getElementById('mic-btn').classList.remove('recording');
+                document.getElementById('next-btn').style.display = 'block';
+            }
+        });
+    }
+
+    function askQuestion() {
+        if (currentIdx >= 5) return finishGame();
+        document.getElementById('prog').textContent = currentIdx + 1;
+        document.getElementById('next-btn').style.display = 'none';
+        const q = selectedQs[currentIdx];
+        document.getElementById('question-box').textContent = q;
+        const uttr = new SpeechSynthesisUtterance(q);
+        uttr.lang = 'ja-JP';
+        window.speechSynthesis.speak(uttr);
+    }
+
+    function handleNext() {
+        // iPhone対策：次へを押した時にマイクが動いていたら強制停止
+        if (isRecording && recognition) {
+            recognition.stop();
+            isRecording = false;
+            document.getElementById('mic-btn').classList.remove('recording');
+        }
+
+        const ans = document.getElementById('transcript-box').textContent;
+        const score = Math.min(100, 40 + (ans.length * 0.5) + (ans.includes("技術") ? 20 : 0));
+        results.push({ q: selectedQs[currentIdx], score: Math.floor(score) });
+        
+        currentIdx++;
+        document.getElementById('transcript-box').textContent = "";
+        askQuestion();
+    }
+
+    function updateTimer() {
+        timeLeft--;
+        const m = Math.floor(timeLeft / 60), s = timeLeft % 60;
+        document.getElementById('timer').textContent = `${m}:${s.toString().padStart(2,'0')}`;
+        if (timeLeft <= 0) finishGame();
+    }
+
+    function finishGame() {
+        document.getElementById('result-screen').style.display = 'block';
+        const total = results.reduce((a, b) => a + b.score, 0) / 5;
+        document.getElementById('total-score').textContent = Math.floor(total);
+        const list = document.getElementById('advice-list');
+        results.forEach(r => {
+            list.innerHTML += `<div class="advice-card"><strong>${r.q}</strong><br>スコア: ${r.score}点</div>`;
+        });
+    }
+</script>
+</body>
+</html>
